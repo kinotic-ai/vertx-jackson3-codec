@@ -1,0 +1,136 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'org.jreleaser' version "${jreleaserVersion}"
+}
+
+group 'org.kinotic'
+version "${vertxJackson3CodecVersion}"
+
+description = 'A configurable Vert.x JSON codec backed by a Jackson 3 ObjectMapper'
+
+repositories {
+    mavenCentral()
+}
+
+// Jackson 3 requires Java 17 and vertx-core's baseline is 11, so 17 is this library's true floor.
+// Consumers on 17-20 need it most: there Vert.x never activates its own Jackson 3 codec (it lives in
+// vertx-core's META-INF/versions/21 section) and this library is the only way to get one. release (not
+// source/target) makes javac verify API usage against the 17 API, so a method added after 17 fails this
+// build instead of throwing NoSuchMethodError on a consumer's 17 runtime.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+}
+
+dependencies {
+    // both appear in the public API: JsonCodec/Buffer/JsonObject from vertx, JsonMapper.Builder from jackson
+    api "io.vertx:vertx-core:${vertxVersion}"
+    api "tools.jackson.core:jackson-databind:${jacksonVersion}"
+
+    testImplementation platform("org.junit:junit-bom:${junitVersion}")
+    testImplementation 'org.junit.jupiter:junit-jupiter-api'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    withJavadocJar()
+    withSourcesJar()
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        exceptionFormat = 'full'
+        showCauses = true
+        showStackTraces = true
+    }
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+
+            from components.java
+
+            versionMapping {
+                usage('java-api') {
+                    fromResolutionOf('runtimeClasspath')
+                }
+                usage('java-runtime') {
+                    fromResolutionResult()
+                }
+            }
+
+            pom {
+                name = 'Vert.x Jackson 3 Codec'
+                description = project.description
+                url = 'https://github.com/kinotic-ai/vertx-jackson3-codec'
+
+                licenses {
+                    license {
+                        name = 'The Apache License, Version 2.0'
+                        url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
+                    }
+                }
+                developers {
+                    developer {
+                        name = 'Kinotic AI Development Team'
+                        email = 'develop@kinotic.ai'
+                    }
+                }
+                scm {
+                    connection = 'scm:git:https://github.com/kinotic-ai/vertx-jackson3-codec.git'
+                    developerConnection = 'scm:git:https://github.com/kinotic-ai/vertx-jackson3-codec.git'
+                    url = 'https://github.com/kinotic-ai/vertx-jackson3-codec'
+                }
+            }
+        }
+    }
+    // Here is where JReleaser will look for the staged files
+    repositories {
+        maven {
+            url = layout.buildDirectory.dir('staging-deploy')
+        }
+    }
+}
+
+jreleaser {
+    signing {
+        active = 'ALWAYS'
+        armored = true
+        verify = false
+    }
+    deploy {
+        maven {
+            mavenCentral {
+                'release-deploy' {
+                    active = 'RELEASE'
+                    url = 'https://central.sonatype.com/api/v1/publisher'
+                    applyMavenCentralRules = true
+                    stagingRepository('build/staging-deploy')
+                }
+            }
+            nexus2 {
+                'snapshot-deploy' {
+                    active = 'SNAPSHOT'
+                    snapshotUrl = 'https://central.sonatype.com/repository/maven-snapshots/'
+                    applyMavenCentralRules = true
+                    snapshotSupported = true
+                    closeRepository = true
+                    releaseRepository = true
+                    stagingRepository('build/staging-deploy')
+                }
+            }
+        }
+    }
+}
+
+javadoc {
+    // suppress warnings
+    options.addStringOption('Xdoclint:none', '-quiet')
+
+    if (JavaVersion.current().isJava9Compatible()) {
+        options.addBooleanOption('html5', true)
+    }
+}
